@@ -5,7 +5,8 @@ Projekt 2 z Programowania V. Aplikacja prowadzi od wczytania CSV, przez diagnoz�
 **Stan:**
 - Lab 6 gotowy: profil danych, reguły jakości, pipeline czyszczenia, raport przed/po, `cleaned.csv`.
 - Lab 7 gotowy: cztery typy wykresów przed/po, walidacja typów kolumn, korelacja z interpretacją, eksport PNG/SVG/PDF.
-- Lab 8–9 (GUI, osadzenie wykresu) w przygotowaniu.
+- Lab 8 gotowy: GUI (`python app.py`) – wczytanie CSV, podgląd, profil, operacje czyszczenia, ślad zmian, reset.
+- Lab 9 (osadzenie wykresu, eksport z GUI) w przygotowaniu.
 
 ## Instalacja
 
