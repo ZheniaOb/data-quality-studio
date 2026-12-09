@@ -107,4 +107,4 @@ Historia w Git (jeden commit na etap): Lab 6 → Lab 7 → Lab 8 → Lab 9 (`git
 
 ## Autorzy
 
-- _(uzupełnij)_
+- Yevhenii Oberniak ([ZheniaOb](https://github.com/ZheniaOb))
