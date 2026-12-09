@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Literal
 import pandas as pd
 
 ENCODINGS = ("utf-8-sig", "cp1250")
+log = logging.getLogger("studio.session")
 MissingStrategy = Literal["drop", "mean", "median", "mode", "constant"]
 RangeAction = Literal["nan", "clip", "drop"]
 OutlierAction = Literal["flag", "clip", "drop"]
@@ -181,6 +183,15 @@ class DataSession:
         self.current = self.raw.copy(deep=True)
         self._log("reset do danych surowych", "-", before, 0)
 
+    def change_report(self) -> str:
+        """Raport zmian (Markdown): podsumowanie przed/po i lista operacji."""
+        comparison = pd.DataFrame({"przed": DataSession(self.raw).summary(), "po": self.summary()})
+        audit = self.audit_frame().to_string(index=False) if self.audit_log else "(brak operacji)"
+        return (
+            "# Raport zmian\n\n## Podsumowanie przed / po\n\n"
+            f"```\n{comparison.to_string()}\n```\n\n## Operacje (w kolejności)\n\n```\n{audit}\n```\n"
+        )
+
     def audit_frame(self) -> pd.DataFrame:
         columns = [f.name for f in fields(AuditEntry)]
         return pd.DataFrame([asdict(entry) for entry in self.audit_log], columns=columns)
@@ -218,6 +229,7 @@ class DataSession:
         raise ValueError(f"Nieznana strategia braków: {strategy}")
 
     def _log(self, operation: str, params: str, rows_before: int, affected: int) -> None:
+        log.info("%s (%s): rekordy %d -> %d, dotyczy %d", operation, params, rows_before, len(self.current), affected)
         self.audit_log.append(
             AuditEntry(
                 time=datetime.now().isoformat(timespec="seconds"),

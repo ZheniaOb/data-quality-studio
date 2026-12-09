@@ -7,16 +7,17 @@ Błędy z callbacków trafiają do show_error (messagebox) – aplikacja się ni
 
 from __future__ import annotations
 
-import sys
+import logging
 import tkinter as tk
-import traceback
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from types import TracebackType
 
 import pandas as pd
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
 
-from studio.plots import categorical_columns, numeric_columns
+from studio.plots import CHART_KINDS, build_figure, categorical_columns, numeric_columns, save_figure
 from studio.session import DataSession
 
 PREVIEW_ROWS = 200
@@ -24,7 +25,16 @@ PROFILE_STATS = ["mean", "std", "min", "50%", "max", "top"]
 MISSING_STRATEGIES = ["median", "mean", "mode", "constant", "drop"]
 RANGE_ACTIONS = ["nan", "clip", "drop"]
 OUTLIER_ACTIONS = ["flag", "clip", "drop"]
+LOG_FILE = Path(__file__).resolve().parent.parent / "logs" / "studio.log"
+log = logging.getLogger("studio")
 NO_SESSION = "Najpierw wczytaj plik CSV (przycisk „Otwórz CSV…”)."
+# typ wykresu -> (lista dla X, Y, koloru/grupy; "" = pole nieużywane, "?" = opcjonalne), podpowiedź
+CHART_FIELDS: dict[str, tuple[str, str, str, str]] = {
+    "histogram": ("numeric", "", "", "X: kolumna liczbowa."),
+    "scatter": ("numeric", "numeric", "category?", "X, Y: dwie różne kolumny liczbowe. Kolor: opcjonalna kategoria."),
+    "box": ("numeric", "", "category?", "X: kolumna liczbowa. Grupa: opcjonalna kategoria. Wąsy = 1.5·IQR."),
+    "bar": ("category", "numeric?", "", "X: kategoria (≤ 30 wartości). Y puste → liczność, Y liczbowa → średnia."),
+}
 
 
 def _fmt(value: object) -> str:
@@ -52,12 +62,14 @@ def fill_tree(tree: ttk.Treeview, frame: pd.DataFrame) -> None:
     tree.delete(*tree.get_children())
     columns = [str(col) for col in frame.columns]
     tree["columns"] = columns
-    for col in columns:
-        tree.heading(col, text=col)
-        tree.column(col, width=115, stretch=False)
     cells = frame.astype(object).where(frame.notna(), "")
-    for row in cells.itertuples(index=False):
-        tree.insert("", "end", values=[_fmt(value) for value in row])
+    rows = [[_fmt(value) for value in row] for row in cells.itertuples(index=False)]
+    for i, col in enumerate(columns):
+        longest = max([len(col), *(len(row[i]) for row in rows[:100])])
+        tree.heading(col, text=col)
+        tree.column(col, width=min(380, max(70, 8 * longest)), stretch=False)
+    for row in rows:
+        tree.insert("", "end", values=row)
 
 
 def parse_float(text: str, field: str) -> float:
@@ -68,14 +80,16 @@ def parse_float(text: str, field: str) -> float:
 
 
 class StudioApp(ttk.Frame):
-    def __init__(self, master: tk.Tk) -> None:
+    def __init__(self, master: tk.Misc) -> None:
         super().__init__(master, padding=8)
         self.session: DataSession | None = None
         self.source: Path | None = None
         self.status = tk.StringVar()
         self.message = tk.StringVar(value="Wczytaj plik CSV (separator , lub ;).")
+        self.message.trace_add("write", lambda *_args: log.info(self.message.get()))  # każdy komunikat trafia do logu
         # combobox -> (zmienna, rodzaj listy kolumn: all / numeric / category, "?" = opcjonalna)
         self._column_boxes: dict[str, tuple[ttk.Combobox, tk.StringVar, str]] = {}
+        self.figure: Figure | None = None
 
         self._build_toolbar()
         notebook = ttk.Notebook(self)
@@ -83,7 +97,9 @@ class StudioApp(ttk.Frame):
         self._build_data_tab(notebook)
         self._build_profile_tab(notebook)
         self._build_cleaning_tab(notebook)
+        self._build_chart_tab(notebook)
         self.pack(fill="both", expand=True)
+        self._on_chart_kind()
         self._refresh()
 
     # ---------- budowa widoków ----------
@@ -93,6 +109,8 @@ class StudioApp(ttk.Frame):
         bar.pack(fill="x")
         ttk.Button(bar, text="Otwórz CSV…", command=self.open_csv).pack(side="left")
         ttk.Button(bar, text="Reset do danych surowych", command=self.reset).pack(side="left", padx=4)
+        ttk.Button(bar, text="Zapisz CSV…", command=self.save_csv).pack(side="left")
+        ttk.Button(bar, text="Zapisz raport zmian…", command=self.save_report).pack(side="left", padx=4)
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=12)
         ttk.Label(self, textvariable=self.message, foreground="#1f4e79").pack(fill="x", pady=(6, 0))
 
@@ -150,9 +168,41 @@ class StudioApp(ttk.Frame):
         ttk.Button(box, text="Sprawdź (bez zmian)", command=self.check_outliers).grid(row=3, column=0, sticky="ew")
         ttk.Button(box, text="Zastosuj", command=self.apply_outliers).grid(row=3, column=1, sticky="ew")
 
-        log = ttk.LabelFrame(tab, text="Ślad zmian", padding=6)
-        log.pack(side="left", fill="both", expand=True)
-        self.audit_tree = make_table(log)
+        log_box = ttk.LabelFrame(tab, text="Ślad zmian", padding=6)
+        log_box.pack(side="left", fill="both", expand=True)
+        self.audit_tree = make_table(log_box)
+
+    def _build_chart_tab(self, notebook: ttk.Notebook) -> None:
+        tab = ttk.Frame(notebook, padding=6)
+        notebook.add(tab, text="Wykresy")
+        controls = ttk.Frame(tab)
+        controls.pack(side="left", fill="y", padx=(0, 8))
+        self.chart_kind = tk.StringVar(value="histogram")
+        self.chart_source = tk.StringVar(value="current")
+        self.chart_hint = tk.StringVar()
+
+        box = ttk.LabelFrame(controls, text="Parametry wykresu", padding=6)
+        box.pack(fill="x")
+        kind_box = self._choice_combo(box, self.chart_kind, list(CHART_KINDS))
+        kind_box.bind("<<ComboboxSelected>>", lambda _event: self._on_chart_kind())
+        self._row(box, 0, "Typ", kind_box)
+        self._row(box, 1, "X", self._column_combo(box, "chart_x", "numeric"))
+        self._row(box, 2, "Y", self._column_combo(box, "chart_y", ""))
+        self._row(box, 3, "Kolor / grupa", self._column_combo(box, "chart_hue", ""))
+        ttk.Radiobutton(box, text="Dane bieżące (po operacjach)", variable=self.chart_source, value="current").grid(
+            row=4, column=0, columnspan=2, sticky="w"
+        )
+        ttk.Radiobutton(box, text="Dane surowe", variable=self.chart_source, value="raw").grid(
+            row=5, column=0, columnspan=2, sticky="w"
+        )
+        ttk.Button(box, text="Rysuj", command=self.draw_chart).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 2))
+        ttk.Button(box, text="Zapisz wykres (PNG/PDF/SVG)…", command=self.save_chart).grid(
+            row=7, column=0, columnspan=2, sticky="ew"
+        )
+        ttk.Label(controls, textvariable=self.chart_hint, wraplength=240, justify="left").pack(fill="x", pady=6)
+
+        self.chart_area = ttk.Frame(tab)
+        self.chart_area.pack(side="left", fill="both", expand=True)
 
     def _row(self, parent: ttk.Frame, row: int, label: str, widget: tk.Widget) -> None:
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=2)
@@ -179,6 +229,7 @@ class StudioApp(ttk.Frame):
     def load_path(self, path: Path) -> None:
         session = DataSession.from_csv(path)  # przy błędzie poprzednia sesja zostaje nietknięta
         self.session, self.source = session, Path(path)
+        self._clear_chart()
         self._done(f"Wczytano {self.source.name}.")
 
     def reset(self) -> None:
@@ -237,6 +288,89 @@ class StudioApp(ttk.Frame):
         count = self._session().handle_outliers(column, action, factor)
         self._done(f"Outliery {column} ({action}): {count} rekordów.")
 
+    # ---------- wykresy ----------
+
+    def _on_chart_kind(self) -> None:
+        x_kind, y_kind, hue_kind, hint = CHART_FIELDS[self.chart_kind.get()]
+        for name, kind in (("chart_x", x_kind), ("chart_y", y_kind), ("chart_hue", hue_kind)):
+            box, var, _ = self._column_boxes[name]
+            self._column_boxes[name] = (box, var, kind)
+            box.configure(state="readonly" if kind else "disabled")
+        self.chart_hint.set(hint)
+        self._refresh_column_boxes(self.session.current if self.session else pd.DataFrame())
+
+    def _column(self, name: str) -> str | None:
+        return self._column_boxes[name][1].get() or None
+
+    def draw_chart(self) -> None:
+        session = self._session()
+        frame = session.raw if self.chart_source.get() == "raw" else session.current
+        # build_figure waliduje typy kolumn; przy błędzie poprzedni wykres zostaje
+        fig = build_figure(frame, self.chart_kind.get(), self._column("chart_x"), self._column("chart_y"), self._column("chart_hue"))
+        self._clear_chart()
+        canvas = FigureCanvasTkAgg(fig, master=self.chart_area)
+        NavigationToolbar2Tk(canvas, self.chart_area, pack_toolbar=False).pack(side="bottom", fill="x")
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        canvas.draw()
+        self.figure = fig
+        source = "surowe" if self.chart_source.get() == "raw" else "bieżące"
+        self.message.set(f"Narysowano: {fig.axes[0].get_title()} (dane {source}).")
+
+    def _clear_chart(self) -> None:
+        """Usuwa poprzedni canvas i pasek narzędzi, żeby widżety się nie mnożyły."""
+        for child in self.chart_area.winfo_children():
+            child.destroy()
+        self.figure = None
+
+    # ---------- eksport ----------
+
+    def save_csv(self) -> None:
+        self._session()
+        path = filedialog.asksaveasfilename(
+            title="Zapisz dane", defaultextension=".csv", initialfile="cleaned.csv", filetypes=[("CSV", "*.csv")]
+        )
+        if path:
+            self.export_csv(Path(path))
+
+    def export_csv(self, path: Path) -> None:
+        self._session().current.to_csv(path, index=False)
+        self.message.set(f"Zapisano dane: {path}")
+
+    def save_report(self) -> None:
+        self._session()
+        path = filedialog.asksaveasfilename(
+            title="Zapisz raport zmian", defaultextension=".md", initialfile="raport_zmian.md",
+            filetypes=[("Markdown", "*.md"), ("CSV (dziennik operacji)", "*.csv")],
+        )
+        if path:
+            self.export_report(Path(path))
+
+    def export_report(self, path: Path) -> None:
+        session = self._session()
+        if path.suffix.lower() == ".csv":
+            session.audit_frame().to_csv(path, index=False)
+        else:
+            path.write_text(session.change_report(), encoding="utf-8")
+        self.message.set(f"Zapisano raport zmian: {path}")
+
+    def save_chart(self) -> None:
+        self._figure()
+        path = filedialog.asksaveasfilename(
+            title="Zapisz wykres", defaultextension=".png", initialfile="wykres.png",
+            filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"), ("SVG", "*.svg")],
+        )
+        if path:
+            self.export_chart(Path(path))
+
+    def export_chart(self, path: Path) -> None:
+        save_figure(self._figure(), path)
+        self.message.set(f"Zapisano wykres: {path}")
+
+    def _figure(self) -> Figure:
+        if self.figure is None:
+            raise ValueError("Najpierw narysuj wykres (zakładka „Wykresy”, przycisk „Rysuj”).")
+        return self.figure
+
     # ---------- stan i odświeżanie ----------
 
     def _session(self) -> DataSession:
@@ -278,6 +412,10 @@ class StudioApp(ttk.Frame):
             "category": categorical_columns(frame),
         }
         for box, var, kind in self._column_boxes.values():
+            if not kind:  # pole nieużywane przez wybrany typ wykresu
+                box["values"] = []
+                var.set("")
+                continue
             optional = kind.endswith("?")
             values = ([""] if optional else []) + options[kind.rstrip("?")]
             box["values"] = values
@@ -295,6 +433,10 @@ def show_error(
     exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None
 ) -> None:
     """Każdy błąd w callbacku Tk kończy się komunikatem, a nie zamknięciem aplikacji."""
+    if isinstance(exc, (ValueError, OSError)):
+        log.warning("%s: %s", exc_type.__name__, exc)
+    else:
+        log.error("Nieoczekiwany błąd", exc_info=(exc_type, exc, tb))
     if isinstance(exc, ValueError):
         messagebox.showerror("Błąd", str(exc))
     elif isinstance(exc, OSError):
@@ -303,14 +445,25 @@ def show_error(
             f"{exc}\n\nSprawdź, czy plik nie jest otwarty w innym programie i czy masz prawo zapisu.",
         )
     else:
-        traceback.print_exception(exc_type, exc, tb, file=sys.stderr)
         messagebox.showerror("Nieoczekiwany błąd", f"{exc_type.__name__}: {exc}")
 
 
+def setup_logging(path: Path = LOG_FILE) -> None:
+    """Log aplikacji: operacje, komunikaty, ostrzeżenia i błędy (z tracebackiem)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=path, encoding="utf-8", level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+    )
+
+
 def main() -> None:
+    setup_logging()
+    log.info("Start aplikacji")
     root = tk.Tk()
     root.title("Studio jakości i wizualizacji danych")
     root.geometry("1200x760")
     root.report_callback_exception = show_error
     StudioApp(root)
     root.mainloop()
+    log.info("Zamknięcie aplikacji")

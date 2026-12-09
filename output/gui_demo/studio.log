@@ -1,0 +1,30 @@
+2026-12-09 12:04:42,495 INFO    studio: Wczytano housing_dirty.csv.
+2026-12-09 12:04:42,515 INFO    studio.session: usunięcie duplikatów (klucz=pełny wiersz): rekordy 2030 -> 2000, dotyczy 30
+2026-12-09 12:04:42,516 INFO    studio: Usunięto pełne duplikaty: 30.
+2026-12-09 12:04:42,531 INFO    studio.session: zakres: nan (kolumna=housing_median_age, [1.0, 52.0]): rekordy 2000 -> 2000, dotyczy 13
+2026-12-09 12:04:42,531 INFO    studio: Reguła zakresu housing_median_age (nan): zmieniono 13 rekordów.
+2026-12-09 12:04:42,546 INFO    studio.session: braki: median (kolumna=housing_median_age, wartość=27.0): rekordy 2000 -> 2000, dotyczy 13
+2026-12-09 12:04:42,546 INFO    studio: Braki w „housing_median_age” (median): zmieniono 13 rekordów.
+2026-12-09 12:04:42,597 INFO    studio.session: outliery: flag (kolumna=population, IQR×1.5, granice=[-1973, 6502]): rekordy 2000 -> 2000, dotyczy 10
+2026-12-09 12:04:42,597 INFO    studio: Outliery population (flag): 10 rekordów.
+2026-12-09 12:04:42,738 INFO    studio: Narysowano: median_house_value względem median_income (r Pearsona = 0.92) (dane bieżące).
+2026-12-09 12:04:42,747 INFO    studio: Zapisano dane: output\gui_demo\cleaned.csv
+2026-12-09 12:04:42,753 INFO    studio: Zapisano raport zmian: output\gui_demo\raport_zmian.md
+2026-12-09 12:04:42,859 INFO    studio: Zapisano wykres: output\gui_demo\scatter.png
+2026-12-09 12:04:43,120 INFO    studio: Zapisano wykres: output\gui_demo\scatter.pdf
+2026-12-09 12:04:43,236 INFO    studio: Zapisano wykres: output\gui_demo\scatter.svg
+2026-12-09 12:04:59,976 INFO    studio: Wczytano housing_dirty.csv.
+2026-12-09 12:04:59,995 INFO    studio.session: usunięcie duplikatów (klucz=pełny wiersz): rekordy 2030 -> 2000, dotyczy 30
+2026-12-09 12:04:59,996 INFO    studio: Usunięto pełne duplikaty: 30.
+2026-12-09 12:05:00,015 INFO    studio.session: zakres: nan (kolumna=housing_median_age, [1.0, 52.0]): rekordy 2000 -> 2000, dotyczy 13
+2026-12-09 12:05:00,015 INFO    studio: Reguła zakresu housing_median_age (nan): zmieniono 13 rekordów.
+2026-12-09 12:05:00,032 INFO    studio.session: braki: median (kolumna=housing_median_age, wartość=27.0): rekordy 2000 -> 2000, dotyczy 13
+2026-12-09 12:05:00,033 INFO    studio: Braki w „housing_median_age” (median): zmieniono 13 rekordów.
+2026-12-09 12:05:00,051 INFO    studio.session: outliery: flag (kolumna=population, IQR×1.5, granice=[-1973, 6502]): rekordy 2000 -> 2000, dotyczy 10
+2026-12-09 12:05:00,051 INFO    studio: Outliery population (flag): 10 rekordów.
+2026-12-09 12:05:00,201 INFO    studio: Narysowano: median_house_value względem median_income (r Pearsona = 0.92) (dane bieżące).
+2026-12-09 12:05:00,224 INFO    studio: Zapisano dane: output\gui_demo\cleaned.csv
+2026-12-09 12:05:00,229 INFO    studio: Zapisano raport zmian: output\gui_demo\raport_zmian.md
+2026-12-09 12:05:00,338 INFO    studio: Zapisano wykres: output\gui_demo\scatter.png
+2026-12-09 12:05:00,622 INFO    studio: Zapisano wykres: output\gui_demo\scatter.pdf
+2026-12-09 12:05:00,769 INFO    studio: Zapisano wykres: output\gui_demo\scatter.svg
